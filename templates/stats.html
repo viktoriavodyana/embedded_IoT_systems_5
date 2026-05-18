@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Статистика — Road Monitor</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { min-height: 100%; font-family: 'Segoe UI', Arial, sans-serif; background: #1a1a2e; color: #e0e0e0; }
+
+    header {
+      background: #16213e; border-bottom: 2px solid #0f3460;
+      padding: 14px 24px; display: flex; align-items: center; gap: 16px;
+    }
+    header a {
+      color: #3498db; text-decoration: none; font-size: 13px; font-weight: 600;
+      padding: 6px 12px; border: 1px solid #3498db; border-radius: 6px; transition: all .2s;
+    }
+    header a:hover { background: #3498db; color: #fff; }
+    header h1 { font-size: 18px; font-weight: 700; color: #e94560; }
+    .sub-title { font-size: 12px; color: #7f8c8d; margin-left: auto; }
+
+    .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+
+    /* ── Summary cards ───────────────────────────────────────────────────── */
+    .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px; }
+    .card-sm {
+      background: #16213e; border: 1px solid #0f3460; border-radius: 10px;
+      padding: 16px; text-align: center;
+    }
+    .card-sm .cv { font-size: 32px; font-weight: 700; line-height: 1; }
+    .card-sm .cl { font-size: 11px; color: #7f8c8d; margin-top: 5px; }
+    .cv-green  { color: #2ecc71; }
+    .cv-red    { color: #e74c3c; }
+    .cv-orange { color: #e67e22; }
+    .cv-blue   { color: #3498db; }
+
+    /* ── Chart grid ──────────────────────────────────────────────────────── */
+    .chart-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 24px; }
+    .chart-card {
+      background: #16213e; border: 1px solid #0f3460; border-radius: 10px; padding: 20px;
+    }
+    .chart-card h2 { font-size: 13px; font-weight: 700; color: #e94560; margin-bottom: 16px; }
+    .chart-wrap { position: relative; }
+
+    /* ── Bottom row ──────────────────────────────────────────────────────── */
+    .bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+
+    /* ── Activity table ──────────────────────────────────────────────────── */
+    .table-card {
+      background: #16213e; border: 1px solid #0f3460; border-radius: 10px; padding: 20px;
+    }
+    .table-card h2 { font-size: 13px; font-weight: 700; color: #e94560; margin-bottom: 14px; }
+    .act-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .act-table th {
+      background: #0f3460; padding: 8px 10px; text-align: left;
+      color: #7f8c8d; font-weight: 600; font-size: 10px; text-transform: uppercase;
+    }
+    .act-table td { padding: 7px 10px; border-bottom: 1px solid #2d3748; }
+    .act-table tr:last-child td { border-bottom: none; }
+    .act-table tr:hover td { background: #0f2040; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 10px;
+      font-size: 10px; font-weight: 700;
+    }
+    .badge-add    { background: #1e5631; color: #2ecc71; }
+    .badge-delete { background: #5c1c1c; color: #e74c3c; }
+    .state-good    { color: #2ecc71; }
+    .state-bump    { color: #e67e22; }
+    .state-pothole { color: #e74c3c; }
+    .state-pits    { color: #f1c40f; }
+    .no-data { color: #7f8c8d; font-size: 12px; text-align: center; padding: 20px; }
+
+    @media (max-width: 900px) {
+      .cards { grid-template-columns: repeat(2, 1fr); }
+      .chart-grid { grid-template-columns: 1fr; }
+      .bottom-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <a href="/">← Карта</a>
+  <h1>
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none"
+         style="vertical-align:middle;margin-right:6px;margin-bottom:2px">
+      <rect x="1"  y="13" width="4" height="6" rx="1" fill="#e94560"/>
+      <rect x="7"  y="8"  width="4" height="11" rx="1" fill="#e94560"/>
+      <rect x="13" y="3"  width="4" height="16" rx="1" fill="#e94560"/>
+    </svg>Статистика дорожнього покриття
+  </h1>
+  <span class="sub-title" id="last-updated"></span>
+</header>
+
+<div class="container">
+
+  <!-- ── Summary cards ── -->
+  <div class="cards">
+    <div class="card-sm">
+      <div class="cv cv-blue" id="sc-total">—</div>
+      <div class="cl">Точок на карті</div>
+    </div>
+    <div class="card-sm">
+      <div class="cv cv-green" id="sc-added-today">—</div>
+      <div class="cl">Додано сьогодні</div>
+    </div>
+    <div class="card-sm">
+      <div class="cv cv-red" id="sc-deleted-today">—</div>
+      <div class="cl">Видалено сьогодні</div>
+    </div>
+    <div class="card-sm">
+      <div class="cv cv-orange" id="sc-bad">—</div>
+      <div class="cl">Проблемних ділянок</div>
+    </div>
+  </div>
+
+  <!-- ── Charts row 1 ── -->
+  <div class="chart-grid">
+    <div class="chart-card">
+      <h2>Активність за останні 7 днів (додано / видалено)</h2>
+      <div class="chart-wrap" style="height:220px">
+        <canvas id="chart-week"></canvas>
+      </div>
+    </div>
+    <div class="chart-card">
+      <h2>Загальний розподіл стану</h2>
+      <div class="chart-wrap" style="height:220px">
+        <canvas id="chart-alltime"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Charts row 2 ── -->
+  <div class="bottom-grid">
+    <div class="chart-card">
+      <h2>Додано сьогодні за станом</h2>
+      <div class="chart-wrap" style="height:200px">
+        <canvas id="chart-today-state"></canvas>
+      </div>
+    </div>
+    <div class="chart-card">
+      <h2>
+        <svg width="13" height="13" viewBox="0 0 13 13" fill="none"
+             style="vertical-align:middle;margin-right:5px;margin-bottom:2px">
+          <polyline points="1,11 4,7 7,4 12,1" stroke="#e94560" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="12" cy="1" r="1.5" fill="#e94560"/>
+        </svg>Хороші vs погані дороги по днях (%)
+      </h2>
+      <div class="chart-wrap" style="height:200px">
+        <canvas id="chart-pct"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Activity log ── -->
+  <div class="table-card">
+    <h2>Журнал активності</h2>
+    <div id="activity-wrap">
+      <div class="no-data">Завантаження…</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+'use strict';
+
+const STATE_LABELS = {
+  "good":       "Хороший стан",
+  "bump":       "Горб",
+  "pothole":    "Яма",
+  "small pits": "Невеликі ями",
+};
+const STATE_COLORS = {
+  "good":       "#2ecc71",
+  "bump":       "#e67e22",
+  "pothole":    "#e74c3c",
+  "small pits": "#f1c40f",
+};
+const STATE_CLS = {
+  "good":       "state-good",
+  "bump":       "state-bump",
+  "pothole":    "state-pothole",
+  "small pits": "state-pits",
+};
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function fmtDate(isoStr) {
+  const d = new Date(isoStr + "T00:00:00");
+  return d.toLocaleDateString("uk-UA", { day:"2-digit", month:"short" });
+}
+function fmtTs(isoStr) {
+  try { return new Date(isoStr).toLocaleString("uk-UA"); } catch { return isoStr; }
+}
+
+// ── Chart defaults ────────────────────────────────────────────────────────────
+Chart.defaults.color = "#7f8c8d";
+Chart.defaults.font.family = "'Segoe UI', Arial, sans-serif";
+Chart.defaults.font.size   = 11;
+
+const GRID_COLOR  = "rgba(255,255,255,0.06)";
+const TICK_COLOR  = "#7f8c8d";
+
+function baseScales() {
+  return {
+    x: { grid: { color: GRID_COLOR }, ticks: { color: TICK_COLOR } },
+    y: { grid: { color: GRID_COLOR }, ticks: { color: TICK_COLOR }, beginAtZero: true },
+  };
+}
+
+// ── Load and render ───────────────────────────────────────────────────────────
+async function loadAll() {
+  const [analytics, dailyStats, activity] = await Promise.all([
+    fetch("/api/analytics").then(r => r.json()),
+    fetch("/api/daily_stats").then(r => r.json()),
+    fetch("/api/activity").then(r => r.json()),
+  ]);
+
+  const today = dailyStats[dailyStats.length - 1] || {};
+
+  // ── Summary cards ──
+  document.getElementById("sc-total").textContent         = analytics.total;
+  document.getElementById("sc-added-today").textContent   = today.added   ?? 0;
+  document.getElementById("sc-deleted-today").textContent = today.deleted  ?? 0;
+  document.getElementById("sc-bad").textContent           = analytics.bad_total;
+  document.getElementById("last-updated").textContent     =
+    "Оновлено: " + new Date().toLocaleTimeString("uk-UA");
+
+  // ── 7-day bar chart ──
+  const labels7 = dailyStats.map(d => fmtDate(d.date));
+  new Chart(document.getElementById("chart-week"), {
+    type: "bar",
+    data: {
+      labels: labels7,
+      datasets: [
+        {
+          label: "Додано",
+          data: dailyStats.map(d => d.added),
+          backgroundColor: "rgba(46,204,113,0.7)",
+          borderColor: "#2ecc71",
+          borderWidth: 1,
+          borderRadius: 3,
+        },
+        {
+          label: "Видалено",
+          data: dailyStats.map(d => d.deleted),
+          backgroundColor: "rgba(231,76,60,0.7)",
+          borderColor: "#e74c3c",
+          borderWidth: 1,
+          borderRadius: 3,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: "#bdc3c7", boxWidth: 12 } } },
+      scales: baseScales(),
+    },
+  });
+
+  // ── All-time doughnut ──
+  const counts = analytics.counts;
+  const stateOrder = ["good", "small pits", "bump", "pothole"];
+  new Chart(document.getElementById("chart-alltime"), {
+    type: "doughnut",
+    data: {
+      labels: stateOrder.map(s => STATE_LABELS[s]),
+      datasets: [{
+        data: stateOrder.map(s => counts[s] || 0),
+        backgroundColor: stateOrder.map(s => STATE_COLORS[s]),
+        borderColor: "#16213e",
+        borderWidth: 2,
+      }],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { position: "bottom", labels: { color: "#bdc3c7", boxWidth: 12, padding: 10 } },
+      },
+    },
+  });
+
+  // ── Today by state bar ──
+  const todayByState = today.by_state || {};
+  new Chart(document.getElementById("chart-today-state"), {
+    type: "bar",
+    data: {
+      labels: stateOrder.map(s => STATE_LABELS[s]),
+      datasets: [{
+        label: "Додано сьогодні",
+        data: stateOrder.map(s => todayByState[s] || 0),
+        backgroundColor: stateOrder.map(s => STATE_COLORS[s] + "bb"),
+        borderColor: stateOrder.map(s => STATE_COLORS[s]),
+        borderWidth: 1,
+        borderRadius: 4,
+      }],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: baseScales(),
+    },
+  });
+
+  // ── Good% vs Bad% per day ──────────────────────────────────────────────────
+  function dayGoodPct(d) {
+    const bs    = d.by_state || {};
+    const total = (bs.good||0) + (bs.bump||0) + (bs.pothole||0) + (bs["small pits"]||0);
+    if (!total) return null;
+    return Math.round((bs.good||0) / total * 100);
+  }
+  function dayBadPct(d) {
+    const bs    = d.by_state || {};
+    const total = (bs.good||0) + (bs.bump||0) + (bs.pothole||0) + (bs["small pits"]||0);
+    if (!total) return null;
+    const bad = (bs.bump||0) + (bs.pothole||0) + (bs["small pits"]||0);
+    return Math.round(bad / total * 100);
+  }
+
+  const lineGood = dailyStats.map(dayGoodPct);
+  const lineBad  = dailyStats.map(dayBadPct);
+
+  new Chart(document.getElementById("chart-pct"), {
+    type: "line",
+    data: {
+      labels: labels7,
+      datasets: [
+        {
+          label: "% хороших доріг",
+          data: lineGood,
+          borderColor: "#2ecc71",
+          backgroundColor: "rgba(46,204,113,0.15)",
+          borderWidth: 2.5,
+          fill: true,
+          tension: 0.35,
+          pointRadius: 5,
+          pointBackgroundColor: "#2ecc71",
+          spanGaps: false,
+        },
+        {
+          label: "% проблемних ділянок",
+          data: lineBad,
+          borderColor: "#e74c3c",
+          backgroundColor: "rgba(231,76,60,0.12)",
+          borderWidth: 2.5,
+          fill: true,
+          tension: 0.35,
+          pointRadius: 5,
+          pointBackgroundColor: "#e74c3c",
+          spanGaps: false,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: "#bdc3c7", boxWidth: 12 } },
+        tooltip: {
+          callbacks: {
+            label: ctx => ` ${ctx.dataset.label}: ${ctx.raw != null ? ctx.raw + "%" : "немає даних"}`,
+          },
+        },
+      },
+      scales: {
+        x: { grid: { color: GRID_COLOR }, ticks: { color: TICK_COLOR } },
+        y: {
+          min: 0, max: 100,
+          grid: {
+            color: ctx => ctx.tick.value === 50
+              ? "rgba(255,255,255,0.22)"
+              : GRID_COLOR,
+          },
+          ticks: {
+            color: TICK_COLOR,
+            callback: v => v + "%",
+            stepSize: 25,
+          },
+        },
+      },
+    },
+  });
+
+  // ── Activity log table ──
+  const wrap = document.getElementById("activity-wrap");
+  if (!activity || activity.length === 0) {
+    wrap.innerHTML = '<div class="no-data">Журнал активності порожній</div>';
+    return;
+  }
+  const rows = activity.slice(0, 100).map(e => {
+    const actionBadge = e.action === "add"
+      ? '<span class="badge badge-add">➕ Додано</span>'
+      : '<span class="badge badge-delete">🗑 Видалено</span>';
+    const stateLabel = STATE_LABELS[e.road_state] || e.road_state;
+    const stateCls   = STATE_CLS[e.road_state]    || "";
+    const lat  = typeof e.lat === "number" ? e.lat.toFixed(5) : e.lat;
+    const lon  = typeof e.lon === "number" ? e.lon.toFixed(5) : e.lon;
+    const idTxt = e.marker_id != null ? `#${e.marker_id}` : "—";
+    return `<tr>
+      <td>${actionBadge}</td>
+      <td class="${stateCls}">${stateLabel}</td>
+      <td>${lat}, ${lon}</td>
+      <td>${idTxt}</td>
+      <td>${fmtTs(e.ts)}</td>
+    </tr>`;
+  }).join("");
+
+  wrap.innerHTML = `
+    <table class="act-table">
+      <thead>
+        <tr>
+          <th>Дія</th>
+          <th>Стан</th>
+          <th>Координати</th>
+          <th>ID</th>
+          <th>Час</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${activity.length > 100 ? `<div class="no-data" style="padding:8px">Показано 100 з ${activity.length} записів</div>` : ""}
+  `;
+}
+
+loadAll().catch(err => console.error("Stats load error:", err));
+</script>
+</body>
+</html>

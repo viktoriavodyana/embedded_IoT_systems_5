@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Моніторинг дорожнього покриття</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    /* ── Reset & layout ──────────────────────────────────────────────────── */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: 'Segoe UI', Arial, sans-serif; background: #1a1a2e; color: #e0e0e0; }
+    body { display: flex; }
+
+    /* ── Sidebar ─────────────────────────────────────────────────────────── */
+    #sidebar {
+      width: 300px; min-width: 280px; height: 100vh;
+      background: #16213e; border-right: 2px solid #0f3460;
+      display: flex; flex-direction: column; padding: 14px 12px;
+      overflow-y: auto; flex-shrink: 0;
+    }
+    .sidebar-title {
+      font-size: 16px; font-weight: 700; color: #e94560;
+      margin-bottom: 14px; display: flex; align-items: center; gap: 8px;
+    }
+
+    /* ── Section ─────────────────────────────────────────────────────────── */
+    .section { margin-bottom: 16px; }
+    .section-title {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px;
+      color: #7f8c8d; margin-bottom: 8px;
+      border-bottom: 1px solid #2d3748; padding-bottom: 4px;
+    }
+
+    /* ── Connection ──────────────────────────────────────────────────────── */
+    #ws-status { font-size: 13px; font-weight: 500; color: #e74c3c; }
+
+    /* ── Stats ───────────────────────────────────────────────────────────── */
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .stat-card { background: #0f3460; border-radius: 7px; padding: 9px 7px; text-align: center; }
+    .stat-card .value { font-size: 24px; font-weight: 700; color: #e94560; line-height: 1; }
+    .stat-card .label { font-size: 10px; color: #7f8c8d; margin-top: 3px; }
+
+    /* ── Bars ────────────────────────────────────────────────────────────── */
+    .state-row { display: flex; align-items: center; margin-bottom: 8px; gap: 5px; }
+    .state-label { width: 84px; font-size: 11px; color: #bdc3c7; flex-shrink: 0; }
+    .bar-bg { flex: 1; height: 6px; background: #2d3748; border-radius: 3px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 3px; transition: width 0.5s ease; min-width: 2px; }
+    .bar-good    { background: #2ecc71; }
+    .bar-bump    { background: #e67e22; }
+    .bar-pothole { background: #e74c3c; }
+    .bar-pits    { background: #f1c40f; }
+    .pct { width: 34px; font-size: 10px; text-align: right; color: #7f8c8d; flex-shrink: 0; }
+
+    /* ── Severity ────────────────────────────────────────────────────────── */
+    .severity-badge {
+      display: inline-block; padding: 4px 12px; border-radius: 20px;
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+    }
+    .sev-good     { background: #1e8449; color: #fff; }
+    .sev-fair     { background: #d68910; color: #fff; }
+    .sev-poor     { background: #922b21; color: #fff; }
+    .sev-critical { background: #7d3c98; color: #fff; animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.7;transform:scale(1.04)} }
+
+    /* ── Legend ──────────────────────────────────────────────────────────── */
+    .legend-item { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; font-size: 11px; color: #bdc3c7; }
+    .legend-icon { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 20px; }
+
+    /* ── Notification log ────────────────────────────────────────────────── */
+    #notif-log { max-height: 110px; overflow-y: auto; }
+    .notif-entry {
+      background: #0f3460; border-radius: 4px; padding: 5px 7px;
+      margin-bottom: 4px; font-size: 10px; border-left: 3px solid #e74c3c;
+    }
+    .notif-entry.bump   { border-color: #e67e22; }
+    .notif-entry.pits   { border-color: #f1c40f; }
+    .notif-entry .ne-title { font-weight: 600; color: #ecf0f1; }
+    .notif-entry .ne-sub   { color: #7f8c8d; margin-top: 1px; }
+    .no-notif { font-size: 11px; color: #7f8c8d; }
+
+    /* ── Add point button ────────────────────────────────────────────────── */
+    .add-btn {
+      width: 100%; padding: 9px; border: 2px solid #0f3460; border-radius: 7px;
+      background: #0f3460; color: #ecf0f1; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: all .2s;
+    }
+    .add-btn:hover { background: #1a4a8a; border-color: #3498db; }
+    .add-btn.active { background: #e94560; border-color: #e94560; color: #fff; }
+    #add-hint {
+      display: none; margin-top: 7px; padding: 7px;
+      background: #0a2240; border-radius: 5px; font-size: 11px; color: #f39c12;
+      text-align: center;
+    }
+
+    /* ── Email subscription ──────────────────────────────────────────────── */
+    .sub-input {
+      width: 100%; padding: 8px 10px; border-radius: 6px;
+      border: 1px solid #2d3748; background: #0f3460; color: #ecf0f1;
+      font-size: 12px; margin-bottom: 6px; outline: none;
+    }
+    .sub-input:focus { border-color: #3498db; }
+    .sub-btn {
+      width: 100%; padding: 8px; border-radius: 6px; border: none;
+      background: #3498db; color: #fff; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: background .2s;
+    }
+    .sub-btn:hover { background: #2980b9; }
+    .sub-btn:disabled { background: #2d3748; color: #7f8c8d; cursor: not-allowed; }
+    #sub-msg { font-size: 11px; margin-top: 6px; min-height: 16px; }
+    #sub-msg.ok  { color: #2ecc71; }
+    #sub-msg.err { color: #e74c3c; }
+    #verify-section { display: none; margin-top: 8px; }
+    #sub-count { font-size: 11px; color: #7f8c8d; margin-top: 6px; }
+
+    /* ── Map ─────────────────────────────────────────────────────────────── */
+    #map-container { flex: 1; position: relative; }
+    #map { width: 100%; height: 100vh; }
+    #map.add-mode { cursor: crosshair; }
+
+    /* ── Toast ───────────────────────────────────────────────────────────── */
+    #toast-container {
+      position: fixed; top: 14px; right: 14px; z-index: 9999;
+      display: flex; flex-direction: column; gap: 7px; pointer-events: none; max-width: 290px;
+    }
+    .toast {
+      background: #1a1a2e; border-left: 4px solid #e74c3c; border-radius: 7px;
+      padding: 11px 13px; box-shadow: 0 4px 16px rgba(0,0,0,.5);
+      pointer-events: all; animation: slideIn .3s ease;
+    }
+    .toast.bump { border-color: #e67e22; }
+    .toast.pits { border-color: #f1c40f; }
+    .toast-title { font-size: 12px; font-weight: 700; color: #fff; }
+    .toast-body  { font-size: 10px; color: #95a5a6; margin-top: 2px; }
+    @keyframes slideIn { from{transform:translateX(120%);opacity:0} to{transform:translateX(0);opacity:1} }
+
+    /* ── Add-point modal ─────────────────────────────────────────────────── */
+    #add-modal {
+      display: none; position: fixed; inset: 0; z-index: 10000;
+      background: rgba(0,0,0,.65); align-items: center; justify-content: center;
+    }
+    #add-modal.open { display: flex; }
+    .modal-box {
+      background: #16213e; border: 2px solid #0f3460; border-radius: 12px;
+      padding: 24px; width: 320px; box-shadow: 0 8px 32px rgba(0,0,0,.6);
+    }
+    .modal-box h3 { font-size: 16px; font-weight: 700; color: #e94560; margin-bottom: 14px; }
+    .modal-coords { font-size: 12px; color: #7f8c8d; margin-bottom: 14px; }
+    .modal-label { font-size: 11px; color: #95a5a6; margin-bottom: 5px; }
+    .modal-select {
+      width: 100%; padding: 9px 10px; border-radius: 7px;
+      border: 1px solid #2d3748; background: #0f3460; color: #ecf0f1;
+      font-size: 13px; margin-bottom: 16px; outline: none;
+    }
+    .modal-select:focus { border-color: #3498db; }
+    .modal-btns { display: flex; gap: 10px; }
+    .modal-confirm {
+      flex: 1; padding: 9px; border-radius: 7px; border: none;
+      background: #e94560; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer;
+      transition: background .2s;
+    }
+    .modal-confirm:hover { background: #c0392b; }
+    .modal-cancel {
+      flex: 1; padding: 9px; border-radius: 7px; border: 1px solid #2d3748;
+      background: transparent; color: #95a5a6; font-size: 13px; cursor: pointer;
+      transition: all .2s;
+    }
+    .modal-cancel:hover { border-color: #7f8c8d; color: #ecf0f1; }
+
+    /* ── Marker shapes ───────────────────────────────────────────────────── */
+    .mk-good    { width:16px;height:16px;border-radius:50%;background:#2ecc71;border:2px solid #1a8a4a; }
+    .mk-bump    { width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:16px solid #e67e22;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4)); }
+    .mk-pothole { width:16px;height:16px;background:#e74c3c;border:2px solid #c0392b;border-radius:50% 50% 50% 0;transform:rotate(-45deg); }
+    .mk-pits    { width:13px;height:13px;background:#f1c40f;border:2px solid #b7950b;transform:rotate(45deg); }
+
+    /* ── Stats link ──────────────────────────────────────────────────────── */
+    .stats-link {
+      display: block; padding: 8px 10px; background: #0f3460; border-radius: 6px;
+      color: #3498db; font-size: 12px; font-weight: 600; text-decoration: none;
+      text-align: center; transition: background .2s;
+    }
+    .stats-link:hover { background: #1a4a8a; color: #5dade2; }
+
+    /* ── Delete button in popup ──────────────────────────────────────────── */
+    .del-btn {
+      margin-top: 6px; padding: 4px 10px; background: #e74c3c; color: #fff;
+      border: none; border-radius: 4px; cursor: pointer; font-size: 11px;
+      transition: background .15s;
+    }
+    .del-btn:hover { background: #c0392b; }
+  </style>
+</head>
+<body>
+
+<!-- ══ SIDEBAR ══════════════════════════════════════════════════════════════ -->
+<div id="sidebar">
+  <div class="sidebar-title">🛣️ Road Monitor</div>
+
+  <!-- Connection -->
+  <div class="section">
+    <div class="section-title">З'єднання</div>
+    <span id="ws-status">● Підключення…</span>
+  </div>
+
+  <!-- Stats -->
+  <div class="section">
+    <div class="section-title">Загальна статистика</div>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="value" id="stat-total">0</div><div class="label">Точок всього</div></div>
+      <div class="stat-card"><div class="value" id="stat-bad">0</div><div class="label">Проблемних</div></div>
+    </div>
+  </div>
+
+  <!-- State bars -->
+  <div class="section">
+    <div class="section-title">Розподіл стану покриття</div>
+    <div class="state-row">
+      <div class="state-label">Хороший</div>
+      <div class="bar-bg"><div class="bar-fill bar-good"    id="bar-good"    style="width:0%"></div></div>
+      <div class="pct" id="pct-good">0%</div>
+    </div>
+    <div class="state-row">
+      <div class="state-label">Горб</div>
+      <div class="bar-bg"><div class="bar-fill bar-bump"    id="bar-bump"    style="width:0%"></div></div>
+      <div class="pct" id="pct-bump">0%</div>
+    </div>
+    <div class="state-row">
+      <div class="state-label">Яма</div>
+      <div class="bar-bg"><div class="bar-fill bar-pothole" id="bar-pothole" style="width:0%"></div></div>
+      <div class="pct" id="pct-pothole">0%</div>
+    </div>
+    <div class="state-row">
+      <div class="state-label">Невел. ями</div>
+      <div class="bar-bg"><div class="bar-fill bar-pits"    id="bar-pits"    style="width:0%"></div></div>
+      <div class="pct" id="pct-pits">0%</div>
+    </div>
+  </div>
+
+  <!-- Severity -->
+  <div class="section">
+    <div class="section-title">Загальний стан</div>
+    <span id="severity-badge" class="severity-badge sev-good">Добре</span>
+  </div>
+
+  <!-- Add point -->
+  <div class="section">
+    <div class="section-title">Додавання точок</div>
+    <button class="add-btn" id="add-btn" onclick="toggleAddMode()">
+      ➕ Додати точку на карту
+    </button>
+    <div id="add-hint">Натисніть на карту для вибору місця</div>
+  </div>
+
+  <!-- Legend -->
+  <div class="section">
+    <div class="section-title">Легенда маркерів</div>
+    <div class="legend-item"><div class="legend-icon"><div class="mk-good"></div></div><span>Хороший стан</span></div>
+    <div class="legend-item"><div class="legend-icon" style="padding-top:4px"><div class="mk-bump"></div></div><span>Горб</span></div>
+    <div class="legend-item"><div class="legend-icon"><div class="mk-pothole"></div></div><span>Яма (pothole)</span></div>
+    <div class="legend-item"><div class="legend-icon"><div class="mk-pits"></div></div><span>Невеликі ями</span></div>
+  </div>
+
+  <!-- Email subscription -->
+  <div class="section">
+    <div class="section-title">Підписка на сповіщення про ями</div>
+    <div id="sub-success" style="display:none;font-size:12px;color:#2ecc71;padding:6px 0">
+      ✅ Підписка активна!<br><span id="sub-email-shown" style="color:#7f8c8d;font-size:10px"></span>
+    </div>
+    <div id="sub-form">
+      <input class="sub-input" id="sub-email" type="email" placeholder="your@email.com"/>
+      <button class="sub-btn" id="sub-btn" onclick="requestSubscription()">
+        Отримати код підтвердження
+      </button>
+      <div id="verify-section">
+        <input class="sub-input" id="verify-code" type="text" maxlength="6"
+               placeholder="6-значний код" style="text-align:center;letter-spacing:4px;font-size:16px"/>
+        <button class="sub-btn" onclick="verifyCode()" style="background:#2ecc71">
+          Підтвердити підписку
+        </button>
+      </div>
+      <div id="sub-msg"></div>
+      <div id="sub-count"></div>
+    </div>
+  </div>
+
+  <!-- Stats link -->
+  <div class="section">
+    <a class="stats-link" href="/stats" target="_blank">📊 Детальна статистика →</a>
+  </div>
+
+  <!-- Notification log -->
+  <div class="section">
+    <div class="section-title">Останні сповіщення</div>
+    <div id="notif-log"><span class="no-notif">Немає сповіщень</span></div>
+  </div>
+</div>
+
+<!-- ══ MAP ═══════════════════════════════════════════════════════════════════ -->
+<div id="map-container">
+  <div id="map"></div>
+</div>
+
+<!-- ══ TOAST CONTAINER ═══════════════════════════════════════════════════════ -->
+<div id="toast-container"></div>
+
+<!-- ══ ADD-POINT MODAL ═══════════════════════════════════════════════════════ -->
+<div id="add-modal">
+  <div class="modal-box">
+    <h3>📍 Додати точку на карту</h3>
+    <div class="modal-coords" id="modal-coords">Координати: —</div>
+    <div class="modal-label">Стан дорожнього покриття:</div>
+    <select class="modal-select" id="modal-state">
+      <option value="good">✅ Хороший стан</option>
+      <option value="bump">⚠️ Горб</option>
+      <option value="pothole" selected>🔴 Яма (pothole)</option>
+      <option value="small pits">🟡 Невеликі ями</option>
+    </select>
+    <div class="modal-btns">
+      <button class="modal-confirm" onclick="confirmAddPoint()">Додати точку</button>
+      <button class="modal-cancel"  onclick="cancelAddPoint()">Скасувати</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ SCRIPTS ═══════════════════════════════════════════════════════════════ -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+'use strict';
+
+const LABELS = {
+  "good":       "Хороший стан",
+  "bump":       "Горб",
+  "pothole":    "Яма",
+  "small pits": "Невеликі ями",
+};
+
+// ── Map init ─────────────────────────────────────────────────────────────────
+const map = L.map("map").setView([50.45, 30.52], 13);
+L.tileLayer(
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+  { attribution: "Esri", maxZoom: 18 }
+).addTo(map);
+const markerLayer  = L.layerGroup().addTo(map);
+const leafletMarkers = new Map();   // marker_id (int) → Leaflet marker instance
+
+// ── Marker icons ─────────────────────────────────────────────────────────────
+function makeIcon(state) {
+  const shapes = {
+    "good":       { html: '<div class="mk-good"></div>',    size:[16,16], anchor:[8,8]  },
+    "bump":       { html: '<div class="mk-bump"></div>',    size:[18,16], anchor:[9,16] },
+    "pothole":    { html: '<div class="mk-pothole"></div>', size:[16,16], anchor:[4,16] },
+    "small pits": { html: '<div class="mk-pits"></div>',   size:[14,14], anchor:[7,7]  },
+  };
+  const c = shapes[state] || shapes["good"];
+  return L.divIcon({ className:"", html:c.html, iconSize:c.size, iconAnchor:c.anchor });
+}
+
+function addMarker(m) {
+  // Deduplicate: skip if this id is already on the map
+  if (m.id != null && leafletMarkers.has(m.id)) return;
+
+  const label = LABELS[m.road_state] || m.road_state;
+  const ts    = m.timestamp ? new Date(m.timestamp).toLocaleString("uk-UA") : "—";
+  const lat5  = typeof m.lat === "number" ? m.lat.toFixed(5) : m.lat;
+  const lon5  = typeof m.lon === "number" ? m.lon.toFixed(5) : m.lon;
+  const delBtn = m.id != null
+    ? `<br><button class="del-btn" onclick="deletePoint(${m.id})">🗑 Видалити точку</button>`
+    : "";
+
+  const lm = L.marker([m.lat, m.lon], { icon: makeIcon(m.road_state) })
+    .bindPopup(
+      `<b>${label}</b><br>` +
+      `<b>Координати:</b> ${lat5}, ${lon5}<br>` +
+      `<b>Час:</b> ${ts}<br>` +
+      `<b>Акс. X/Y/Z:</b> ${m.x??'—'} / ${m.y??'—'} / ${m.z??'—'}` +
+      delBtn,
+      { maxWidth: 260 }
+    )
+    .bindTooltip(label, { direction: "top" })
+    .addTo(markerLayer);
+
+  if (m.id != null) leafletMarkers.set(m.id, lm);
+}
+
+window.deletePoint = async function(markerId) {
+  if (!confirm(`Видалити точку #${markerId} з карти та бази даних?`)) return;
+  try {
+    const resp   = await fetch(`/api/point/${markerId}`, { method: "DELETE" });
+    const result = await resp.json();
+    if (!result.ok) alert("Помилка: " + (result.error || "невідома"));
+    // Map update comes via WS broadcast — no need to act here
+  } catch(e) {
+    alert("Помилка: " + e.message);
+  }
+};
+
+// ── Analytics ─────────────────────────────────────────────────────────────────
+function updateAnalytics(s) {
+  document.getElementById("stat-total").textContent = s.total;
+  document.getElementById("stat-bad").textContent   = s.bad_total;
+  [["good","bar-good","pct-good"],["bump","bar-bump","pct-bump"],
+   ["pothole","bar-pothole","pct-pothole"],["small pits","bar-pits","pct-pits"]]
+    .forEach(([k,bId,pId]) => {
+      const p = s.percentages[k] || 0;
+      document.getElementById(bId).style.width = p + "%";
+      document.getElementById(pId).textContent  = p + "%";
+    });
+  const sevMap = {
+    "good":["sev-good","Добре"], "fair":["sev-fair","Задовільно"],
+    "poor":["sev-poor","Погано"], "critical":["sev-critical","Критично!"],
+  };
+  const badge = document.getElementById("severity-badge");
+  const [cls, txt] = sevMap[s.severity] || sevMap["good"];
+  badge.className = "severity-badge " + cls;
+  badge.textContent = txt;
+}
+
+function refreshAnalytics() {
+  fetch("/api/analytics").then(r => r.json()).then(updateAnalytics).catch(()=>{});
+}
+
+// ── Notification log + toast ──────────────────────────────────────────────────
+const NOTIFY_STATES = new Set(["pothole","small pits","bump"]);
+const TOAST_CFG = {
+  "pothole":    { title:"🔴 Виявлено яму!",       cls:"pothole" },
+  "small pits": { title:"🟡 Невеликі ями!",        cls:"pits"    },
+  "bump":       { title:"🟠 Дорожній горб!",       cls:"bump"    },
+};
+const notifLog = document.getElementById("notif-log");
+let notifCount = 0;
+
+function addToLog(m) {
+  if (!NOTIFY_STATES.has(m.road_state)) return;
+  if (notifCount === 0) notifLog.innerHTML = "";
+  const clsMap = { pothole:"pothole", "small pits":"pits", bump:"bump" };
+  const entry = document.createElement("div");
+  entry.className = "notif-entry " + (clsMap[m.road_state] || "");
+  const ts = m.timestamp ? new Date(m.timestamp).toLocaleTimeString("uk-UA") : "";
+  const lat = typeof m.lat==="number" ? m.lat.toFixed(4) : m.lat;
+  const lon = typeof m.lon==="number" ? m.lon.toFixed(4) : m.lon;
+  entry.innerHTML = `<div class="ne-title">${LABELS[m.road_state]}</div>
+                     <div class="ne-sub">${lat}, ${lon} · ${ts}</div>`;
+  notifLog.insertBefore(entry, notifLog.firstChild);
+  notifCount++;
+  while (notifLog.children.length > 20) notifLog.removeChild(notifLog.lastChild);
+}
+
+function showToast(m) {
+  const cfg = TOAST_CFG[m.road_state]; if (!cfg) return;
+  const container = document.getElementById("toast-container");
+  const toast = document.createElement("div");
+  toast.className = "toast " + cfg.cls;
+  const ts  = m.timestamp ? new Date(m.timestamp).toLocaleTimeString("uk-UA") : "";
+  const lat = typeof m.lat==="number" ? m.lat.toFixed(4) : m.lat;
+  const lon = typeof m.lon==="number" ? m.lon.toFixed(4) : m.lon;
+  toast.innerHTML = `<div class="toast-title">${cfg.title}</div>
+                     <div class="toast-body">${lat}, ${lon} · ${ts}</div>`;
+  container.appendChild(toast);
+  setTimeout(() => toast.remove(), 5000);
+}
+
+// ── Add-point mode ────────────────────────────────────────────────────────────
+let addMode = false;
+let pendingLatLng = null;
+
+function toggleAddMode() {
+  addMode = !addMode;
+  const btn  = document.getElementById("add-btn");
+  const hint = document.getElementById("add-hint");
+  const mapEl = document.getElementById("map");
+  if (addMode) {
+    btn.classList.add("active");
+    btn.textContent = "✖ Скасувати режим додавання";
+    hint.style.display = "block";
+    mapEl.classList.add("add-mode");
+  } else {
+    btn.classList.remove("active");
+    btn.textContent = "➕ Додати точку на карту";
+    hint.style.display = "none";
+    mapEl.classList.remove("add-mode");
+  }
+}
+
+map.on("click", function(e) {
+  if (!addMode) return;
+  pendingLatLng = e.latlng;
+  document.getElementById("modal-coords").textContent =
+    `Координати: ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+  document.getElementById("add-modal").classList.add("open");
+});
+
+function cancelAddPoint() {
+  document.getElementById("add-modal").classList.remove("open");
+  pendingLatLng = null;
+}
+
+async function confirmAddPoint() {
+  if (!pendingLatLng) return;
+  const state = document.getElementById("modal-state").value;
+  const btn = document.querySelector(".modal-confirm");
+  btn.disabled = true;
+  btn.textContent = "Надсилаю…";
+
+  const resp = await fetch("/api/add_point", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lat: pendingLatLng.lat, lon: pendingLatLng.lng, road_state: state }),
+  });
+  const result = await resp.json();
+
+  btn.disabled = false;
+  btn.textContent = "Додати точку";
+  document.getElementById("add-modal").classList.remove("open");
+  pendingLatLng = null;
+
+  if (!result.ok) {
+    alert("Помилка: " + (result.error || "невідома"));
+  } else {
+    // Deactivate add mode after successful add
+    if (addMode) toggleAddMode();
+  }
+}
+
+// ── Email subscription ────────────────────────────────────────────────────────
+let currentSubEmail = "";
+
+function setSubMsg(text, type) {
+  const el = document.getElementById("sub-msg");
+  el.textContent = text;
+  el.className = type; // "ok" or "err"
+}
+
+async function requestSubscription() {
+  const email = document.getElementById("sub-email").value.trim();
+  if (!email) { setSubMsg("Введіть email", "err"); return; }
+
+  const btn = document.getElementById("sub-btn");
+  btn.disabled = true; btn.textContent = "Надсилаю…";
+
+  const resp = await fetch("/api/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const result = await resp.json();
+  btn.disabled = false; btn.textContent = "Отримати код підтвердження";
+
+  if (result.ok) {
+    currentSubEmail = email;
+    document.getElementById("verify-section").style.display = "block";
+    document.getElementById("sub-email").disabled = true;
+    btn.style.display = "none";
+    setSubMsg(result.message, "ok");
+  } else {
+    setSubMsg(result.error, "err");
+  }
+}
+
+async function verifyCode() {
+  const code = document.getElementById("verify-code").value.trim();
+  if (!code) { setSubMsg("Введіть код", "err"); return; }
+
+  const resp = await fetch("/api/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: currentSubEmail, code }),
+  });
+  const result = await resp.json();
+
+  if (result.ok) {
+    document.getElementById("sub-form").style.display = "none";
+    const success = document.getElementById("sub-success");
+    success.style.display = "block";
+    document.getElementById("sub-email-shown").textContent = currentSubEmail;
+    loadSubCount();
+  } else {
+    setSubMsg(result.error, "err");
+  }
+}
+
+async function loadSubCount() {
+  try {
+    const r = await fetch("/api/subscribers/count");
+    const d = await r.json();
+    const el = document.getElementById("sub-count");
+    if (el) el.textContent = `Підписників: ${d.count}`;
+  } catch(e) {}
+}
+
+// ── WebSocket client ──────────────────────────────────────────────────────────
+let wsDelay = 1000;
+const wsStatus = document.getElementById("ws-status");
+
+function connectWS() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/`);
+
+  ws.onopen = () => {
+    wsStatus.style.color = "#2ecc71";
+    wsStatus.textContent = "● Підключено";
+    wsDelay = 1000;
+  };
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+
+    if (msg.type === "snapshot") {
+      markerLayer.clearLayers();
+      leafletMarkers.clear();
+      msg.markers.forEach(addMarker);
+      refreshAnalytics();
+      return;
+    }
+
+    if (msg.type === "new_data") {
+      msg.markers.forEach(m => { addMarker(m); showToast(m); addToLog(m); });
+      refreshAnalytics();
+      return;
+    }
+
+    if (msg.type === "delete") {
+      const lm = leafletMarkers.get(msg.marker_id);
+      if (lm) {
+        markerLayer.removeLayer(lm);
+        leafletMarkers.delete(msg.marker_id);
+      }
+      refreshAnalytics();
+    }
+  };
+
+  ws.onclose = () => {
+    wsStatus.style.color = "#e74c3c";
+    wsStatus.textContent = "● Відключено";
+    setTimeout(connectWS, wsDelay);
+    wsDelay = Math.min(wsDelay * 2, 30000);
+  };
+  ws.onerror = () => ws.close();
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+fetch("/api/data")
+  .then(r => r.json())
+  .then(data => { data.forEach(addMarker); return fetch("/api/analytics"); })
+  .then(r => r.json())
+  .then(updateAnalytics)
+  .catch(() => {})
+  .finally(() => { connectWS(); loadSubCount(); });
+</script>
+</body>
+</html>
